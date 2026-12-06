@@ -76,8 +76,9 @@ export function installSyncHooks() {
   }
   // Première connexion sur cet appareil (code ou lien e-mail) : envoyer ce qui existe déjà
   getSupabase().then((sb) =>
-    sb?.auth.onAuthStateChange((ev) => {
-      if (ev === 'SIGNED_IN' && !localStorage.getItem(PULL_KEY)) void markAllDirty().then(() => syncNow())
+    sb?.auth.onAuthStateChange((ev, session) => {
+      // SIGNED_IN : connexion par code ; INITIAL_SESSION : retour par le lien de l'e-mail
+      if ((ev === 'SIGNED_IN' || (ev === 'INITIAL_SESSION' && session)) && !localStorage.getItem(PULL_KEY)) void markAllDirty().then(() => syncNow())
     }),
   )
   window.addEventListener('online', () => schedule(200))

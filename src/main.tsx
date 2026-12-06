@@ -15,24 +15,33 @@ const root = createRoot(document.getElementById('root')!)
  */
 async function linkLandingFailed(): Promise<string | null> {
   const params = new URLSearchParams(window.location.search)
-  if (!params.has('code') && !params.has('error') && !params.has('error_description')) return null
+  // Flux « implicite » : la session arrive dans le fragment (#access_token=...)
+  const frag = new URLSearchParams(window.location.hash.replace(/^#\/?/, ''))
+  const hasTokens = frag.has('access_token')
+  const err = params.get('error_description') ?? frag.get('error_description')
+  if (!params.has('code') && !hasTokens && !err) return null
   const sb = await getSupabase()
   let ok = false
-  if (sb && params.has('code')) {
+  if (sb && !err) {
     try {
+      // le client lit l'adresse lui-même au démarrage (detectSessionInUrl)
       const { data } = await sb.auth.getSession()
       ok = !!data.session
-      if (!ok) {
-        const { data: d2 } = await sb.auth.exchangeCodeForSession(params.get('code')!)
+      if (!ok && hasTokens) {
+        const { data: d2 } = await sb.auth.setSession({ access_token: frag.get('access_token')!, refresh_token: frag.get('refresh_token') ?? '' })
         ok = !!d2.session
+      }
+      if (!ok && params.has('code')) {
+        const { data: d3 } = await sb.auth.exchangeCodeForSession(params.get('code')!)
+        ok = !!d3.session
       }
     } catch {
       ok = false
     }
   }
-  window.history.replaceState(null, '', window.location.pathname + window.location.hash)
+  window.history.replaceState(null, '', window.location.pathname + '#/')
   if (ok) return null
-  return params.get('error_description') ?? 'other_browser'
+  return err ?? 'other_browser'
 }
 
 function LinkHelp({ reason }: { reason: string }) {
@@ -44,7 +53,7 @@ function LinkHelp({ reason }: { reason: string }) {
       <p className="text-muted">
         {expired
           ? 'Demandez un nouveau code depuis l’application Mon Laen.'
-          : 'Ce lien s’est ouvert dans un autre navigateur que celui de l’application. Retournez dans Mon Laen et tapez le code à 6 chiffres reçu dans le même e-mail.'}
+          : 'Ce lien ne peut pas être utilisé ici. Retournez dans Mon Laen et demandez un nouveau code, ou ouvrez Mon Laen dans ce navigateur.'}
       </p>
       <a href="/" className="mt-2 rounded-2xl bg-brand px-5 py-3 font-bold text-white">Ouvrir Mon Laen ici</a>
     </div>

@@ -17,7 +17,7 @@ export async function getSupabase(): Promise<SupabaseClient | null> {
   if (!serverMode) return null
   if (!client) {
     const { createClient } = await import('@supabase/supabase-js')
-    client = createClient(url!, key!, { auth: { flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } })
+    client = createClient(url!, key!, { auth: { flowType: 'implicit', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } })
   }
   return client
 }
