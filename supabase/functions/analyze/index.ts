@@ -1,5 +1,5 @@
-// Fonction « analyze » : transforme une phrase en opérations structurées avec Mistral.
-// Secrets attendus : MISTRAL_API_KEY (obligatoire), MISTRAL_MODEL (facultatif).
+// Fonction « analyze » : transforme une phrase en opérations structurées avec Gemini (ou Mistral).
+// Secrets : GEMINI_API_KEY (prioritaire) et GEMINI_MODEL, ou MISTRAL_API_KEY et MISTRAL_MODEL.
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
 
@@ -19,8 +19,9 @@ function json(body: unknown, status = 200) {
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS })
-  const key = Deno.env.get('MISTRAL_API_KEY')
-  if (!key) return json({ error: 'not_configured' }, 503)
+  const gemini = Deno.env.get('GEMINI_API_KEY')
+  const mistral = Deno.env.get('MISTRAL_API_KEY')
+  if (!gemini && !mistral) return json({ error: 'not_configured' }, 503)
   let body: { text?: string; today?: string; spaces?: { id: string; name: string; type: string; nicknames: string[] }[] }
   try {
     body = await req.json()
@@ -45,29 +46,60 @@ Règles :
 - Catégories autorisées — entrées : ${CATEGORIES_IN.join(', ')} ; sorties : ${CATEGORIES_OUT.join(', ')} ; transferts : ${CATEGORIES_TR.join(', ')}.
 - En cas de doute sur un champ, mets-le dans uncertain au lieu de deviner. Ne invente jamais de montant.`
 
-  const model = Deno.env.get('MISTRAL_MODEL') ?? 'ministral-3b-latest'
-  const res = await fetch('https://api.mistral.ai/v1/chat/completions', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model, temperature: 0, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: system }, { role: 'user', content: text }] }),
-  })
-  const ok = res.ok
-  const out = ok ? await res.json() : null
-  const detail = ok ? null : (await res.text()).slice(0, 300)
+  // Fournisseur : Gemini si GEMINI_API_KEY est présent, sinon Mistral.
+  let ok = false
+  let content: string | null = null
+  let usage: { in: number | null; out: number | null } = { in: null, out: null }
+  let status = 0
+  let detail: string | null = null
+  let model: string
+  if (gemini) {
+    model = Deno.env.get('GEMINI_MODEL') ?? 'gemini-flash-latest'
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: 'POST',
+      headers: { 'x-goog-api-key': gemini, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: system }] },
+        contents: [{ role: 'user', parts: [{ text }] }],
+        generationConfig: { temperature: 0, responseMimeType: 'application/json' },
+      }),
+    })
+    ok = res.ok
+    status = res.status
+    if (ok) {
+      const out = await res.json()
+      content = out?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? '').join('') ?? null
+      usage = { in: out?.usageMetadata?.promptTokenCount ?? null, out: out?.usageMetadata?.candidatesTokenCount ?? null }
+    } else detail = (await res.text()).slice(0, 300)
+  } else {
+    model = Deno.env.get('MISTRAL_MODEL') ?? 'ministral-3b-latest'
+    const res = await fetch('https://api.mistral.ai/v1/chat/completions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${mistral}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, temperature: 0, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: system }, { role: 'user', content: text }] }),
+    })
+    ok = res.ok
+    status = res.status
+    if (ok) {
+      const out = await res.json()
+      content = out?.choices?.[0]?.message?.content ?? null
+      usage = { in: out?.usage?.prompt_tokens ?? null, out: out?.usage?.completion_tokens ?? null }
+    } else detail = (await res.text()).slice(0, 300)
+  }
 
   // journal du coût (sans le texte de l'utilisateur)
   try {
     const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
     const auth = req.headers.get('Authorization')?.replace('Bearer ', '')
     const { data: u } = auth ? await admin.auth.getUser(auth) : { data: { user: null } }
-    await admin.from('ai_calls').insert({ owner: u?.user?.id ?? null, kind: 'understanding', model, input_tokens: out?.usage?.prompt_tokens ?? null, output_tokens: out?.usage?.completion_tokens ?? null, ok })
+    await admin.from('ai_calls').insert({ owner: u?.user?.id ?? null, kind: 'understanding', model, input_tokens: usage.in, output_tokens: usage.out, ok })
   } catch {
     /* le journal ne doit pas bloquer la réponse */
   }
 
-  if (!ok) return json({ error: 'provider_error', status: res.status, detail }, 502)
+  if (!ok) return json({ error: 'provider_error', status, detail }, 502)
   try {
-    const parsed = JSON.parse(out.choices[0].message.content)
+    const parsed = JSON.parse((content ?? '').replace(/^```(?:json)?\s*|\s*```$/g, ''))
     return json({ operations: Array.isArray(parsed.operations) ? parsed.operations : [] })
   } catch {
     return json({ error: 'bad_output' }, 502)
