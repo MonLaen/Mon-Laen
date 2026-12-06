@@ -4,6 +4,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { useApp, type Flow } from '../lib/store'
 import { db, recentPhrases, updateSettings } from '../lib/db'
 import { parseSentence } from '../lib/parser'
+import { analyze } from '../lib/ai'
 import { saveDraft, averageAmount, totals, periodRange, deleteOperationHard, learnCategory } from '../lib/ops'
 import { ALL_PAYMENTS, PAYMENT_LABELS, friendlyDate, money, num, toWords, todayISO } from '../lib/format'
 import { categoriesFor } from '../lib/categories'
@@ -33,17 +34,14 @@ type Ctx = ReturnType<typeof useApp>
 
 function runAnalysis(text: string, flow: Flow, setFlow: (f: Flow | null) => void, app: Ctx, source: Draft['source'] = 'text') {
   if (!text.trim()) return
-  const learnedP = db.learned.toArray()
-  learnedP.then((learned) => {
-    const drafts = parseSentence(text, {
-      spaces: app.spaces,
-      learned,
-      defaultSpaceId: app.settings.useDefaultSpace ? app.settings.defaultSpaceId : null,
-      source,
-    })
-    if (!drafts.length) return
+  setFlow({ ...flow, text, analyzing: true })
+  db.learned.toArray().then(async (learned) => {
+    const defaultSpaceId = app.settings.useDefaultSpace ? app.settings.defaultSpaceId : null
+    const { drafts: raw } = await analyze(text, { spaces: app.spaces, learned, defaultSpaceId, source })
+    const drafts = raw.map((d) => (!d.spaceId && d.kind !== 'transfer' && defaultSpaceId ? { ...d, spaceId: defaultSpaceId, uncertain: { ...d.uncertain, space: false } } : d))
+    if (!drafts.length) return setFlow({ ...flow, text, analyzing: false })
     const needSpace = drafts.some((d) => !d.spaceId || (d.kind === 'transfer' && !d.toSpaceId))
-    setFlow({ ...flow, text, drafts, index: 0, saved: [], edited: drafts.map(() => false), step: needSpace ? 'clarify' : 'confirm' })
+    setFlow({ ...flow, text, analyzing: false, drafts, index: 0, saved: [], edited: drafts.map(() => false), step: needSpace ? 'clarify' : 'confirm' })
   })
 }
 
@@ -156,8 +154,8 @@ function ComposeInput() {
       <button aria-label="Parler" onClick={() => setFlow({ ...flow!, step: 'voice' })} className="grid size-13 shrink-0 place-items-center rounded-full border border-line bg-white text-ink">
         <IMic />
       </button>
-      <button aria-label="Analyser" disabled={!text.trim()} onClick={() => runAnalysis(text, flow!, setFlow, app)} className="grid size-13 shrink-0 place-items-center rounded-full bg-brand text-white disabled:opacity-40">
-        <ISend />
+      <button aria-label="Analyser" disabled={!text.trim() || flow!.analyzing} onClick={() => runAnalysis(text, flow!, setFlow, app)} className="grid size-13 shrink-0 place-items-center rounded-full bg-brand text-white disabled:opacity-40">
+        {flow!.analyzing ? <span className="size-5 animate-spin rounded-full border-2 border-white border-t-transparent" /> : <ISend />}
       </button>
     </div>
   )

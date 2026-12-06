@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { db, newSpace, saveProfile, updateSettings } from '../lib/db'
-import { sendCode, verifyCode, serverMode } from '../lib/auth'
+import { sendCode, verifyCode, serverMode, smsEnabled, getSupabase } from '../lib/auth'
+import { hasRemoteProfile, syncNow } from '../lib/sync'
 import { PAYMENT_LABELS } from '../lib/format'
 import type { Space } from '../lib/types'
 import { BackHeader, Button, Card, cx, inputCls, Logo } from '../components/ui'
@@ -11,7 +12,8 @@ const FREE_BUSINESSES = 2
 
 export default function Onboarding() {
   const [step, setStep] = useState<'login' | 'code' | 'spaces' | 'data'>('login')
-  const [type, setType] = useState<'phone' | 'email'>('phone')
+  const [type, setType] = useState<'phone' | 'email'>(smsEnabled ? 'phone' : 'email')
+  const [restoring, setRestoring] = useState(false)
   const [contact, setContact] = useState('')
   const [name, setName] = useState('')
   const [code, setCode] = useState('')
@@ -24,6 +26,34 @@ export default function Onboarding() {
 
   const fullContact = type === 'phone' ? '+225' + contact.replace(/\D/g, '') : contact.trim()
   const contactOk = type === 'phone' ? contact.replace(/\D/g, '').length >= 8 : /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(contact.trim())
+
+  // Après connexion (code ou lien reçu par e-mail) : nouvel appareil -> on récupère les données
+  const afterLogin = async (email?: string) => {
+    if (email) {
+      setType('email')
+      setContact(email)
+    }
+    if (serverMode && (await hasRemoteProfile())) {
+      setRestoring(true)
+      await syncNow()
+      return
+    }
+    setStep('spaces')
+  }
+  useEffect(() => {
+    if (!serverMode) return
+    let unsub: (() => void) | undefined
+    getSupabase().then(async (sb) => {
+      if (!sb) return
+      const { data } = await sb.auth.getSession()
+      if (data.session) afterLogin(data.session.user.email ?? undefined)
+      const sub = sb.auth.onAuthStateChange((ev, session) => {
+        if (ev === 'SIGNED_IN' && session) afterLogin(session.user.email ?? undefined)
+      })
+      unsub = () => sub.data.subscription.unsubscribe()
+    })
+    return () => unsub?.()
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const askCode = async () => {
     setBusy(true)
@@ -40,7 +70,7 @@ export default function Onboarding() {
     setBusy(false)
     if (!r.ok) return setError(r.error ?? 'Code incorrect.')
     setError(null)
-    setStep('spaces')
+    await afterLogin()
   }
   const finish = async () => {
     const now = new Date().toISOString()
@@ -48,6 +78,17 @@ export default function Onboarding() {
     await updateSettings({})
     await saveProfile({ name: name.trim() || 'vous', contact: fullContact, contactType: type, country: 'CI', plan: 'free', consentImprove: improve, consentImproveAt: now, createdAt: now })
   }
+
+  if (restoring)
+    return (
+      <div className="grid min-h-full place-items-center p-6 text-center">
+        <div>
+          <Logo size="lg" />
+          <p className="mt-6 font-bold">Récupération de vos données…</p>
+          <p className="mt-1 text-sm text-muted">Votre compte existe déjà : vos espaces et opérations arrivent sur ce téléphone.</p>
+        </div>
+      </div>
+    )
 
   if (step === 'login')
     return (
@@ -63,13 +104,13 @@ export default function Onboarding() {
           <p className="mt-2 font-bold text-in">✓ +5 000 FCFA · Entreprise A · Vente</p>
         </Card>
         <div className="mt-auto pt-8">
-          <div className="grid grid-cols-2 rounded-2xl bg-[#e9e9e5] p-1">
+          {smsEnabled && <div className="grid grid-cols-2 rounded-2xl bg-[#e9e9e5] p-1">
             {(['phone', 'email'] as const).map((t) => (
               <button key={t} onClick={() => { setType(t); setContact('') }} className={cx('h-10 rounded-xl font-bold', type === t ? 'bg-white shadow-sm' : 'text-muted')}>
                 {t === 'phone' ? 'Téléphone' : 'E-mail'}
               </button>
             ))}
-          </div>
+          </div>}
           <label className="mt-4 block text-sm font-bold">{type === 'phone' ? 'Numéro de téléphone' : 'Adresse e-mail'}</label>
           <div className="mt-1.5 flex gap-2">
             {type === 'phone' && <span className="grid h-12 place-items-center rounded-xl border border-line bg-white px-3 font-bold">+225</span>}
@@ -82,7 +123,8 @@ export default function Onboarding() {
               className={inputCls}
             />
           </div>
-          <p className="mt-2 text-sm text-muted">{type === 'phone' ? 'Vous recevrez un code par SMS.' : 'Vous recevrez un code par e-mail.'}</p>
+          <p className="mt-2 text-sm text-muted">{type === 'phone' ? 'Vous recevrez un code par SMS.' : serverMode ? 'Vous recevrez un e-mail avec un lien de connexion (et un code).' : 'Vous recevrez un code par e-mail.'}</p>
+          {!smsEnabled && <p className="mt-1 text-xs text-muted">La connexion par SMS arrive bientôt.</p>}
           {error && <p className="mt-2 text-sm text-out">{error}</p>}
           <Button className="mt-4 w-full" disabled={!contactOk || busy} onClick={askCode}>
             Recevoir le code
@@ -100,15 +142,14 @@ export default function Onboarding() {
         <BackHeader onBack={() => setStep('login')} right={<span className="text-sm font-bold text-muted">Étape 1 sur 3</span>} />
         <div className="px-5">
           <h1 className="mt-4 text-[26px] font-extrabold">Entrez le code</h1>
-          <p className="mt-1 text-muted">Envoyé au {fullContact}</p>
+          <p className="mt-1 text-muted">Envoyé à {fullContact}</p>
+          {serverMode && type === 'email' && <p className="mt-3 rounded-xl bg-brand-soft px-3 py-2 text-sm text-brand">Ouvrez l’e-mail de Mon Laen sur ce téléphone et touchez le lien « Log In ». Vous pouvez aussi taper le code s’il y en a un. Pensez à regarder les spams.</p>}
           {!serverMode && demo && (
             <p className="mt-4 rounded-xl bg-warn-soft px-3 py-2 text-sm text-warn">
               Mode local, sans serveur : aucun SMS n’est envoyé. Votre code est <b className="tabular">{demo}</b>.
             </p>
           )}
-          <input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" autoComplete="one-time-code" placeholder="••••••" className={cx(inputCls, 'mt-5 text-center text-2xl font-extrabold tracking-[0.5em]')} />
-          <label className="mt-5 block text-sm font-bold">Votre prénom</label>
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Aïcha" autoComplete="given-name" className={cx(inputCls, 'mt-1.5')} />
+          <input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 8))} inputMode="numeric" autoComplete="one-time-code" placeholder="••••••" className={cx(inputCls, 'mt-5 text-center text-2xl font-extrabold tracking-[0.5em]')} />
           {error && <p className="mt-2 text-sm text-out">{error}</p>}
           <button className="mt-4 text-sm font-bold text-brand" onClick={askCode}>
             Renvoyer le code
@@ -126,10 +167,12 @@ export default function Onboarding() {
     const businesses = spaces.filter((s) => s.type === 'business').length
     return (
       <div className="mx-auto flex min-h-full max-w-md flex-col pb-6">
-        <BackHeader onBack={() => setStep('code')} right={<span className="text-sm font-bold text-muted">Étape 2 sur 3</span>} />
+        <BackHeader onBack={() => setStep(serverMode ? 'spaces' : 'code')} right={<span className="text-sm font-bold text-muted">Étape 2 sur 3</span>} />
         <div className="flex-1 px-5">
           <h1 className="mt-4 text-[26px] font-extrabold">Créez vos espaces</h1>
           <p className="mt-1 text-muted">Un espace par activité. Votre argent perso reste toujours séparé de celui des entreprises.</p>
+          <label className="mt-4 block text-sm font-bold">Votre prénom</label>
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Aïcha" autoComplete="given-name" className={cx(inputCls, 'mt-1.5')} />
           <div className="mt-5 space-y-3">
             {spaces.map((s, i) => (
               <Card key={s.id} className="flex items-start gap-3 p-4" onClick={() => setEditing(i)}>

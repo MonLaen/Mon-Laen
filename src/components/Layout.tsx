@@ -3,6 +3,7 @@ import { useApp } from '../lib/store'
 import { IBulb, IChart, IHome, IList, IRegister, IWifiOff } from './icons'
 import { cx } from './ui'
 import { InputBar } from './Flow'
+import { useSyncStatus } from '../lib/sync'
 
 const TABS = [
   { to: '/', label: 'Accueil', icon: IHome },
@@ -14,11 +15,12 @@ const TABS = [
 
 export function Layout({ withInput = true }: { withInput?: boolean }) {
   const { online } = useApp()
+  const sync = useSyncStatus()
   return (
     <div className="mx-auto flex h-full max-w-md flex-col bg-bg">
       {!online && (
         <div className="flex items-center justify-center gap-2 bg-ink px-3 py-1.5 text-xs font-bold text-white">
-          <IWifiOff width={14} /> Hors connexion · tout continue de fonctionner
+          <IWifiOff width={14} /> Hors connexion{sync.pending ? ` · ${sync.pending} opération(s) en attente d’envoi` : ' · tout continue de fonctionner'}
         </div>
       )}
       <main className="flex-1 overflow-y-auto">

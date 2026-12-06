@@ -1,13 +1,15 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useApp } from '../lib/store'
 import { db, exportAll, newSpace, saveProfile, updateSettings, wipeAll } from '../lib/db'
-import { hashPin, serverMode, signOut } from '../lib/auth'
+import { hashPin, serverMode, signOut, getSupabase } from '../lib/auth'
+import { resetSyncState, syncNow, useSyncStatus } from '../lib/sync'
 import { PAYMENT_LABELS, todayISO } from '../lib/format'
 import { BackHeader, Button, Card, cx, inputCls, Sheet, SpaceDot, Toggle } from '../components/ui'
 import { SpaceEditor } from '../components/SpaceEditor'
 import type { Space } from '../lib/types'
+import { syncStatus as useSyncStatusSnapshot } from '../lib/sync'
 
 const FREE_BUSINESSES = 2
 
@@ -38,6 +40,7 @@ export default function Settings() {
   const { profile, settings, showToast } = useApp()
   const [pinOpen, setPinOpen] = useState(false)
   const [pin, setPin] = useState('')
+  const sync = useSyncStatus()
   const askNotif = async () => {
     if (!('Notification' in window)) return showToast('Notifications non disponibles sur ce navigateur')
     const r = await Notification.requestPermission()
@@ -51,6 +54,14 @@ export default function Settings() {
           <p className="text-lg font-extrabold">{profile?.name}</p>
           <p className="text-sm text-muted">{profile?.contact} · Offre {profile?.plan === 'pro' ? 'Pro' : 'gratuite'}</p>
           {!serverMode && <p className="mt-2 rounded-lg bg-warn-soft px-2 py-1 text-xs text-warn">Mode local : vos données restent sur ce téléphone. Pensez à exporter régulièrement.</p>}
+          {serverMode && (
+            <div className="mt-2 flex items-center justify-between gap-2 rounded-lg bg-brand-soft px-3 py-2 text-xs text-brand">
+              <span>
+                {sync.syncing ? 'Sauvegarde en cours…' : sync.error ? `Sauvegarde en échec : ${sync.error}` : sync.pending ? `${sync.pending} modification(s) en attente d’envoi` : `Sauvegardé${sync.lastSync ? ' le ' + new Date(sync.lastSync).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : ''}`}
+              </span>
+              <button className="font-bold underline" onClick={() => syncNow()}>Synchroniser</button>
+            </div>
+          )}
         </Card>
         <Card className="divide-y divide-line">
           <Row label="Mes espaces" sub="Entreprises, surnoms, moyens de paiement" to="/reglages/espaces" />
@@ -68,7 +79,23 @@ export default function Settings() {
           <Row label="Code PIN à l’ouverture" sub={settings.pinHash ? 'Activé' : 'Désactivé'} onClick={() => (settings.pinHash ? updateSettings({ pinHash: undefined }).then(() => showToast('Code PIN désactivé')) : setPinOpen(true))} right={<Toggle on={!!settings.pinHash} onChange={() => {}} />} />
           <Row label="Masquer les montants" right={<Toggle on={settings.hideAmounts} onChange={(v) => updateSettings({ hideAmounts: v })} />} />
         </Card>
-        <p className="text-center text-xs text-muted">Mon Laen · version 1.0 (pilote)</p>
+        {serverMode && (
+          <Button
+            variant="secondary"
+            className="w-full"
+            onClick={async () => {
+              await syncNow()
+              if (useSyncStatusSnapshot().pending > 0 && !window.confirm('Des modifications ne sont pas encore sauvegardées. Se déconnecter quand même ?')) return
+              await signOut()
+              await resetSyncState()
+              await wipeAll()
+              window.location.reload()
+            }}
+          >
+            Se déconnecter
+          </Button>
+        )}
+        <p className="text-center text-xs text-muted">Mon Laen · version 1.1 (pilote)</p>
       </div>
       <Sheet open={pinOpen} onClose={() => setPinOpen(false)} title="Choisir un code PIN">
         <input autoFocus inputMode="numeric" type="password" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))} className={cx(inputCls, 'text-center text-2xl tracking-[0.6em]')} placeholder="••••" />
@@ -93,7 +120,16 @@ export default function Settings() {
 export function MyData() {
   const { profile, showToast } = useApp()
   const nav = useNavigate()
-  const log = useLiveQuery(() => db.accessLog.orderBy('at').reverse().toArray(), [], [])
+  const localLog = useLiveQuery(() => db.accessLog.orderBy('at').reverse().toArray(), [], [])
+  const [remoteLog, setRemoteLog] = useState<{ id?: number; member: string; at: string; reason: string }[]>([])
+  useEffect(() => {
+    if (!serverMode) return
+    getSupabase().then(async (sb) => {
+      const { data } = (await sb?.from('access_log').select('id,member,reason,at').order('at', { ascending: false })) ?? { data: null }
+      if (data) setRemoteLog(data.map((d) => ({ ...d, reason: d.reason ?? '' })))
+    })
+  }, [])
+  const log = serverMode ? remoteLog : localLog
   const [confirm, setConfirm] = useState(false)
   const [typed, setTyped] = useState('')
   if (!profile) return null
@@ -155,7 +191,13 @@ export function MyData() {
           className="mt-3 w-full"
           disabled={typed.trim().toUpperCase() !== 'SUPPRIMER'}
           onClick={async () => {
+            const sb = await getSupabase()
+            if (sb) {
+              await sb.from('data_requests').insert({ type: 'suppression' })
+              await sb.from('records').delete().neq('kind', '__none__')
+            }
             await signOut()
+            await resetSyncState()
             await wipeAll()
             nav('/')
             window.location.reload()
