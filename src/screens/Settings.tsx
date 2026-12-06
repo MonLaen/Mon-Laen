@@ -349,11 +349,11 @@ function LinkAccount({ onClose, defaultEmail }: { onClose: () => void; defaultEm
             if (r.error) return setErr(r.error)
             setErr('')
             setSent(true)
-          }}>Recevoir le lien</Button>
+          }}>Recevoir le code</Button>
         </>
       ) : (
         <>
-          <p className="text-[15px]">Ouvrez l’e-mail envoyé à {email} et touchez le lien, ou tapez le code s’il y en a un.</p>
+          <p className="text-[15px]">Tapez le code à 6 chiffres envoyé à {email} (regardez aussi dans les spams).</p>
           <input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 8))} inputMode="numeric" placeholder="Code" className={cx(inputCls, 'mt-3 text-center tracking-[0.4em]')} />
           {err && <p className="mt-2 text-sm text-out">{err}</p>}
           <Button className="mt-3 w-full" disabled={code.length < 6} onClick={async () => {

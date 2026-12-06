@@ -123,7 +123,7 @@ export default function Onboarding() {
               className={inputCls}
             />
           </div>
-          <p className="mt-2 text-sm text-muted">{type === 'phone' ? 'Vous recevrez un code par SMS.' : serverMode ? 'Vous recevrez un e-mail avec un lien de connexion (et un code).' : 'Vous recevrez un code par e-mail.'}</p>
+          <p className="mt-2 text-sm text-muted">{type === 'phone' ? 'Vous recevrez un code par SMS.' : serverMode ? 'Vous recevrez un e-mail avec un code à 6 chiffres.' : 'Vous recevrez un code par e-mail.'}</p>
           {!smsEnabled && <p className="mt-1 text-xs text-muted">La connexion par SMS arrive bientôt.</p>}
           {error && <p className="mt-2 text-sm text-out">{error}</p>}
           <Button className="mt-4 w-full" disabled={!contactOk || busy} onClick={askCode}>
@@ -143,7 +143,7 @@ export default function Onboarding() {
         <div className="px-5">
           <h1 className="mt-4 text-[26px] font-extrabold">Entrez le code</h1>
           <p className="mt-1 text-muted">Envoyé à {fullContact}</p>
-          {serverMode && type === 'email' && <p className="mt-3 rounded-xl bg-brand-soft px-3 py-2 text-sm text-brand">Ouvrez l’e-mail de Mon Laen sur ce téléphone et touchez le lien « Log In ». Vous pouvez aussi taper le code s’il y en a un. Pensez à regarder les spams.</p>}
+          {serverMode && type === 'email' && <p className="mt-3 rounded-xl bg-brand-soft px-3 py-2 text-sm text-brand">Tapez ici le code à 6 chiffres reçu par e-mail (regardez aussi dans les spams). Si l’app est installée sur l’écran d’accueil, utilisez le code plutôt que le lien.</p>}
           {!serverMode && demo && (
             <p className="mt-4 rounded-xl bg-warn-soft px-3 py-2 text-sm text-warn">
               Mode local, sans serveur : aucun SMS n’est envoyé. Votre code est <b className="tabular">{demo}</b>.
