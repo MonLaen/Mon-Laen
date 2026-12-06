@@ -52,39 +52,44 @@ Règles :
   let usage: { in: number | null; out: number | null } = { in: null, out: null }
   let status = 0
   let detail: string | null = null
-  let model: string
-  if (gemini) {
-    model = Deno.env.get('GEMINI_MODEL') ?? 'gemini-flash-latest'
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-      method: 'POST',
-      headers: { 'x-goog-api-key': gemini, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: system }] },
-        contents: [{ role: 'user', parts: [{ text }] }],
-        generationConfig: { temperature: 0, responseMimeType: 'application/json' },
-      }),
-    })
-    ok = res.ok
-    status = res.status
-    if (ok) {
-      const out = await res.json()
-      content = out?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? '').join('') ?? null
-      usage = { in: out?.usageMetadata?.promptTokenCount ?? null, out: out?.usageMetadata?.candidatesTokenCount ?? null }
-    } else detail = (await res.text()).slice(0, 300)
-  } else {
-    model = Deno.env.get('MISTRAL_MODEL') ?? 'ministral-3b-latest'
-    const res = await fetch('https://api.mistral.ai/v1/chat/completions', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${mistral}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, temperature: 0, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: system }, { role: 'user', content: text }] }),
-    })
-    ok = res.ok
-    status = res.status
-    if (ok) {
-      const out = await res.json()
-      content = out?.choices?.[0]?.message?.content ?? null
-      usage = { in: out?.usage?.prompt_tokens ?? null, out: out?.usage?.completion_tokens ?? null }
-    } else detail = (await res.text()).slice(0, 300)
+
+  const model = gemini ? (Deno.env.get('GEMINI_MODEL') ?? 'gemini-flash-lite-latest') : (Deno.env.get('MISTRAL_MODEL') ?? 'ministral-3b-latest')
+  try {
+    if (gemini) {
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: 'POST',
+        signal: AbortSignal.timeout(15000),
+        headers: { 'x-goog-api-key': gemini, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: system }] },
+          contents: [{ role: 'user', parts: [{ text }] }],
+          generationConfig: { temperature: 0, responseMimeType: 'application/json' },
+        }),
+      })
+      ok = res.ok
+      status = res.status
+      if (ok) {
+        const out = await res.json()
+        content = out?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? '').join('') ?? null
+        usage = { in: out?.usageMetadata?.promptTokenCount ?? null, out: out?.usageMetadata?.candidatesTokenCount ?? null }
+      } else detail = (await res.text()).slice(0, 300)
+    } else {
+      const res = await fetch('https://api.mistral.ai/v1/chat/completions', {
+        method: 'POST',
+        signal: AbortSignal.timeout(15000),
+        headers: { Authorization: `Bearer ${mistral}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model, temperature: 0, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: system }, { role: 'user', content: text }] }),
+      })
+      ok = res.ok
+      status = res.status
+      if (ok) {
+        const out = await res.json()
+        content = out?.choices?.[0]?.message?.content ?? null
+        usage = { in: out?.usage?.prompt_tokens ?? null, out: out?.usage?.completion_tokens ?? null }
+      } else detail = (await res.text()).slice(0, 300)
+    }
+  } catch (e) {
+    detail = String(e).slice(0, 300)
   }
 
   // journal du coût (sans le texte de l'utilisateur)
