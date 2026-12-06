@@ -74,6 +74,12 @@ export function installSyncHooks() {
       else mark(kind, String(pk))
     })
   }
+  // Première connexion sur cet appareil (code ou lien e-mail) : envoyer ce qui existe déjà
+  getSupabase().then((sb) =>
+    sb?.auth.onAuthStateChange((ev) => {
+      if (ev === 'SIGNED_IN' && !localStorage.getItem(PULL_KEY)) void markAllDirty().then(() => syncNow())
+    }),
+  )
   window.addEventListener('online', () => schedule(200))
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && schedule(200))
   window.setInterval(() => navigator.onLine && document.visibilityState === 'visible' && void syncNow(), 60_000)

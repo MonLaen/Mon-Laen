@@ -4,7 +4,8 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { useApp } from '../lib/store'
 import { db, exportAll, newSpace, saveProfile, updateSettings, wipeAll } from '../lib/db'
 import { hashPin, serverMode, signOut, getSupabase } from '../lib/auth'
-import { resetSyncState, syncNow, useSyncStatus } from '../lib/sync'
+import { markAllDirty, resetSyncState, syncNow, useSyncStatus } from '../lib/sync'
+import { sendCode, verifyCode } from '../lib/auth'
 import { PAYMENT_LABELS, todayISO } from '../lib/format'
 import { BackHeader, Button, Card, cx, inputCls, Sheet, SpaceDot, Toggle } from '../components/ui'
 import { SpaceEditor } from '../components/SpaceEditor'
@@ -41,6 +42,24 @@ export default function Settings() {
   const [pinOpen, setPinOpen] = useState(false)
   const [pin, setPin] = useState('')
   const sync = useSyncStatus()
+  const [hasSession, setHasSession] = useState<boolean | null>(null)
+  const [linkOpen, setLinkOpen] = useState(false)
+  useEffect(() => {
+    if (!serverMode) return
+    getSupabase().then(async (sb) => {
+      const { data } = await sb!.auth.getSession()
+      setHasSession(!!data.session)
+      sb!.auth.onAuthStateChange(async (ev, session) => {
+        if (ev === 'SIGNED_IN' && session) {
+          setHasSession(true)
+          setLinkOpen(false)
+          await markAllDirty()
+          await syncNow()
+          showToast('Sauvegarde activée')
+        }
+      })
+    })
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const askNotif = async () => {
     if (!('Notification' in window)) return showToast('Notifications non disponibles sur ce navigateur')
     const r = await Notification.requestPermission()
@@ -54,7 +73,13 @@ export default function Settings() {
           <p className="text-lg font-extrabold">{profile?.name}</p>
           <p className="text-sm text-muted">{profile?.contact} · Offre {profile?.plan === 'pro' ? 'Pro' : 'gratuite'}</p>
           {!serverMode && <p className="mt-2 rounded-lg bg-warn-soft px-2 py-1 text-xs text-warn">Mode local : vos données restent sur ce téléphone. Pensez à exporter régulièrement.</p>}
-          {serverMode && (
+          {serverMode && hasSession === false && (
+            <div className="mt-2 rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">
+              Vos données ne sont pas encore sauvegardées en ligne.
+              <Button className="mt-2 h-10 w-full text-sm" onClick={() => setLinkOpen(true)}>Activer la sauvegarde</Button>
+            </div>
+          )}
+          {serverMode && hasSession && (
             <div className="mt-2 flex items-center justify-between gap-2 rounded-lg bg-brand-soft px-3 py-2 text-xs text-brand">
               <span>
                 {sync.syncing ? 'Sauvegarde en cours…' : sync.error ? `Sauvegarde en échec : ${sync.error}` : sync.pending ? `${sync.pending} modification(s) en attente d’envoi` : `Sauvegardé${sync.lastSync ? ' le ' + new Date(sync.lastSync).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : ''}`}
@@ -79,7 +104,7 @@ export default function Settings() {
           <Row label="Code PIN à l’ouverture" sub={settings.pinHash ? 'Activé' : 'Désactivé'} onClick={() => (settings.pinHash ? updateSettings({ pinHash: undefined }).then(() => showToast('Code PIN désactivé')) : setPinOpen(true))} right={<Toggle on={!!settings.pinHash} onChange={() => {}} />} />
           <Row label="Masquer les montants" right={<Toggle on={settings.hideAmounts} onChange={(v) => updateSettings({ hideAmounts: v })} />} />
         </Card>
-        {serverMode && (
+        {serverMode && hasSession && (
           <Button
             variant="secondary"
             className="w-full"
@@ -112,7 +137,7 @@ export default function Settings() {
           Activer
         </Button>
       </Sheet>
-      {profile && !profile.name && <span />}
+      {linkOpen && <LinkAccount onClose={() => setLinkOpen(false)} defaultEmail={profile?.contactType === 'email' ? profile.contact : ''} />}
     </div>
   )
 }
@@ -304,5 +329,39 @@ export function Lock({ onUnlock }: { onUnlock: () => void }) {
         )}
       </div>
     </div>
+  )
+}
+
+function LinkAccount({ onClose, defaultEmail }: { onClose: () => void; defaultEmail: string }) {
+  const [email, setEmail] = useState(defaultEmail)
+  const [sent, setSent] = useState(false)
+  const [code, setCode] = useState('')
+  const [err, setErr] = useState('')
+  return (
+    <Sheet open onClose={onClose} title="Activer la sauvegarde">
+      {!sent ? (
+        <>
+          <p className="text-[15px] text-muted">Vos opérations seront sauvegardées en ligne et retrouvées sur un nouveau téléphone.</p>
+          <input value={email} onChange={(e) => setEmail(e.target.value)} inputMode="email" placeholder="vous@exemple.com" className={cx(inputCls, 'mt-3')} />
+          {err && <p className="mt-2 text-sm text-out">{err}</p>}
+          <Button className="mt-3 w-full" disabled={!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())} onClick={async () => {
+            const r = await sendCode(email.trim(), 'email')
+            if (r.error) return setErr(r.error)
+            setErr('')
+            setSent(true)
+          }}>Recevoir le lien</Button>
+        </>
+      ) : (
+        <>
+          <p className="text-[15px]">Ouvrez l’e-mail envoyé à {email} et touchez le lien, ou tapez le code s’il y en a un.</p>
+          <input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 8))} inputMode="numeric" placeholder="Code" className={cx(inputCls, 'mt-3 text-center tracking-[0.4em]')} />
+          {err && <p className="mt-2 text-sm text-out">{err}</p>}
+          <Button className="mt-3 w-full" disabled={code.length < 6} onClick={async () => {
+            const r = await verifyCode(email.trim(), 'email', code)
+            if (!r.ok) setErr(r.error ?? 'Code incorrect.')
+          }}>Valider le code</Button>
+        </>
+      )}
+    </Sheet>
   )
 }
