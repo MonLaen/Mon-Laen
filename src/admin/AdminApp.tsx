@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { buildDemo, ROLE_LABEL, type DataRequest, type DemoUser, type Member, type Role } from './demo'
+import { buildDemo, ROLE_LABEL, type DataRequest, type Demo, type DemoOp, type DemoUser, type Member, type Role } from './demo'
+import * as server from './server'
+import type { LiveData } from './server'
 import { Chart } from './Chart'
 import { addDays, num, todayISO, stripAccents } from '../lib/format'
 
@@ -22,8 +24,15 @@ const load = <T,>(k: string, f: T): T => {
 }
 const save = (k: string, v: unknown) => localStorage.setItem('admin:' + k, JSON.stringify(v))
 
-const demo = buildDemo()
-const days = demo.days
+// Source des chiffres : démonstration, ou vraies données du serveur (voir server.ts)
+let demo: Demo = buildDemo()
+let days = demo.days
+let LIVE: LiveData | null = null
+export function setLiveData(d: LiveData) {
+  LIVE = d
+  demo = { days: d.days, users: d.users, requests: d.requests, members: d.members, opsFor: () => [] }
+  days = d.days
+}
 const IDLE_MS = 30 * 60 * 1000
 
 type Module = 'overview' | 'activity' | 'quality' | 'costs' | 'support' | 'requests' | 'team'
@@ -150,24 +159,46 @@ function Login({ members, onLogin }: { members: Member[]; onLogin: (m: Member) =
 
 // ---------- Application ----------
 
-export default function AdminApp() {
-  const [members, setMembers] = useState<Member[]>(() => load('members', demo.members))
-  const [me, setMe] = useState<Member | null>(() => load<Member | null>('session', null))
+export default function AdminApp({ onSignOut }: { onSignOut?: () => void }) {
+  const [members, setMembersRaw] = useState<Member[]>(() => (LIVE ? LIVE.members : load('members', demo.members)))
+  const [me, setMeRaw] = useState<Member | null>(() => (LIVE ? LIVE.me : load<Member | null>('session', null)))
   const [mod, setMod] = useState<Module>('overview')
-  const [log, setLog] = useState<LogEntry[]>(() => load('log', []))
-  const [requests, setRequests] = useState<DataRequest[]>(() => load('requests', demo.requests))
+  const [log, setLog] = useState<LogEntry[]>(() => (LIVE ? LIVE.log : load('log', [])))
+  const [requests, setRequestsRaw] = useState<DataRequest[]>(() => (LIVE ? LIVE.requests : load('requests', demo.requests)))
+  // en mode réel : les changements sont enregistrés sur le serveur (qui tient aussi le journal)
+  const setMe = (m: Member | null) => {
+    if (LIVE && !m) {
+      void server.signOutAdmin().then(() => onSignOut?.())
+      return
+    }
+    setMeRaw(m)
+  }
+  const setMembers = (next: Member[]) => {
+    if (LIVE) next.filter((m) => JSON.stringify(m) !== JSON.stringify(members.find((x) => x.id === m.id))).forEach((m) => void server.saveMember(m).catch((e) => alert('Échec : ' + e.message)))
+    setMembersRaw(next)
+  }
+  const setRequests = (next: DataRequest[]) => {
+    if (LIVE) next.filter((r) => r.status !== requests.find((x) => x.id === r.id)?.status).forEach((r) => void server.setRequest(r.id, r.status).catch((e) => alert('Échec : ' + e.message)))
+    setRequestsRaw(next)
+  }
   const [threshold, setThreshold] = useState<number>(() => load('threshold', 0.6))
   const [qualityMin] = useState(85)
   const [menu, setMenu] = useState(false)
 
-  useEffect(() => save('members', members), [members])
-  useEffect(() => save('requests', requests), [requests])
+  useEffect(() => { if (!LIVE) save('members', members) }, [members])
+  useEffect(() => { if (!LIVE) save('requests', requests) }, [requests])
   useEffect(() => save('threshold', threshold), [threshold])
-  useEffect(() => save('session', me), [me])
+  useEffect(() => { if (!LIVE) save('session', me) }, [me])
 
   const record = (action: string, target?: string) => {
     if (!me) return
     const e: LogEntry = { at: new Date().toISOString(), who: me.name, role: me.role, action, target }
+    if (LIVE) {
+      // ces actions sont déjà journalisées par le serveur
+      if (!/^(Consultation|Identité vérifiée|Export des données envoyé|Suppression|Rôle changé|Membre|Invitation)/.test(action)) void server.logAction(action, target)
+      setLog((l) => [e, ...l])
+      return
+    }
     setLog((l) => {
       const n = [e, ...l]
       save('log', n)
@@ -195,8 +226,8 @@ export default function AdminApp() {
   const qualityToday = pct(last.validatedNoCorrection, last.validatedAI)
   const costToday = last.costTranscription + last.costUnderstanding + last.costAdvisor
   const alerts = [
-    ...(qualityToday < qualityMin ? [{ text: `Qualité de l’IA sous ${qualityMin} % aujourd’hui (${qualityToday.toFixed(1)} %)`, mod: 'quality' as Module }] : []),
-    ...days.slice(-7).filter((d) => pct(d.validatedNoCorrection, d.validatedAI) < qualityMin).map((d) => ({ text: `Qualité de l’IA sous ${qualityMin} % le ${short(d.date)} (${pct(d.validatedNoCorrection, d.validatedAI).toFixed(1)} %)`, mod: 'quality' as Module })),
+    ...(last.validatedAI > 0 && qualityToday < qualityMin ? [{ text: `Qualité de l’IA sous ${qualityMin} % aujourd’hui (${qualityToday.toFixed(1)} %)`, mod: 'quality' as Module }] : []),
+    ...days.slice(-7, -1).filter((d) => d.validatedAI > 0 && pct(d.validatedNoCorrection, d.validatedAI) < qualityMin).map((d) => ({ text: `Qualité de l’IA sous ${qualityMin} % le ${short(d.date)} (${pct(d.validatedNoCorrection, d.validatedAI).toFixed(1)} %)`, mod: 'quality' as Module })),
     ...(costToday > threshold ? [{ text: `Coût de l’IA du jour (${usd(costToday)}) au-dessus du seuil (${usd(threshold)})`, mod: 'costs' as Module }] : []),
   ]
 
@@ -250,7 +281,7 @@ export default function AdminApp() {
         <header className="flex items-center gap-3 border-b border-line bg-white px-4 py-3 md:px-8">
           <button className="md:hidden" onClick={() => setMenu(!menu)} aria-label="Menu">☰</button>
           <h1 className="text-xl font-extrabold">{MODULES.find((m) => m.id === mod)?.label}</h1>
-          <span className="ml-auto rounded-full bg-warn-soft px-3 py-1 text-xs font-bold text-warn">Données de démonstration</span>
+          {LIVE ? <span className="ml-auto rounded-full bg-brand-soft px-3 py-1 text-xs font-bold text-brand">Données réelles</span> : <span className="ml-auto rounded-full bg-warn-soft px-3 py-1 text-xs font-bold text-warn">Données de démonstration</span>}
         </header>
         {visibleAlerts.length > 0 && (
           <div className="bg-out px-4 py-2 text-sm font-bold text-white md:px-8">
@@ -493,7 +524,8 @@ function sum<K extends keyof (typeof days)[number]>(list: typeof days, k: K) {
     const canHistory = me.role === 'admin' || me.role === 'support'
     const nq = stripAccents(q.toLowerCase()).replace(/\s/g, '')
     const results = nq.length >= 3 ? demo.users.filter((u) => stripAccents(((u.phone ?? '') + (u.email ?? '')).toLowerCase()).replace(/\s/g, '').includes(nq)) : []
-    const ops = useMemo(() => (user ? demo.opsFor(user) : []), [user])
+    const [liveOps, setLiveOps] = useState<DemoOp[]>([])
+    const ops = useMemo(() => (LIVE ? liveOps : user ? demo.opsFor(user) : []), [user, liveOps])
     const filtered = ops.filter((o) => (!fSpace || o.space === fSpace) && (!fKind || o.kind === fKind) && (!fFrom || o.date >= fFrom))
     const consultations = user ? log.filter((l) => l.target === user.id && l.action.startsWith('Consultation')) : []
     const csv = () => {
@@ -541,9 +573,9 @@ function sum<K extends keyof (typeof days)[number]>(list: typeof days, k: K) {
             </dl>
             <div className="mt-4 flex flex-wrap gap-2">
               {canHistory && <Btn onClick={() => (showHistory ? setShowHistory(false) : setReasonOpen(true))}>{showHistory ? 'Masquer l’historique' : 'Voir l’historique des transactions'}</Btn>}
-              <Btn variant="secondary" onClick={() => setConfirm('Renvoyer le code de connexion')}>Renvoyer le code</Btn>
-              {user.status === 'bloqué' && <Btn variant="secondary" onClick={() => setConfirm('Débloquer le compte')}>Débloquer</Btn>}
-              <Btn variant="danger" onClick={() => setConfirm('Déconnecter tous les appareils')}>Déconnecter tous les appareils</Btn>
+              {(!LIVE || user.email) && <Btn variant="secondary" onClick={() => setConfirm('Renvoyer le code de connexion')}>Renvoyer le code</Btn>}
+              {!LIVE && user.status === 'bloqué' && <Btn variant="secondary" onClick={() => setConfirm('Débloquer le compte')}>Débloquer</Btn>}
+              {!LIVE && <Btn variant="danger" onClick={() => setConfirm('Déconnecter tous les appareils')}>Déconnecter tous les appareils</Btn>}
             </div>
             {consultations.length > 0 && <p className="mt-3 text-xs text-muted">Consultations de l’historique (visibles par le client) : {consultations.map((c) => `${c.who} le ${new Date(c.at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}`).join(' · ')}</p>}
           </Card>
@@ -594,7 +626,17 @@ function sum<K extends keyof (typeof days)[number]>(list: typeof days, k: K) {
               <option>Après un message WhatsApp du client</option>
               <option>Demande d’export ou de suppression</option>
             </select>
-            <Btn className="mt-4 w-full" disabled={!reason} onClick={() => { record(`Consultation de l’historique · ${reason}`, user.id); setShowHistory(true); setReasonOpen(false); setReason('') }}>
+            <Btn className="mt-4 w-full" disabled={!reason} onClick={async () => {
+              if (LIVE) {
+                try {
+                  setLiveOps(await server.userOps(user.id, reason))
+                } catch (e) {
+                  alert('Accès refusé : ' + (e as Error).message)
+                  return
+                }
+              }
+              record(`Consultation de l’historique · ${reason}`, user.id); setShowHistory(true); setReasonOpen(false); setReason('')
+            }}>
               Ouvrir l’historique
             </Btn>
           </Modal>
@@ -606,6 +648,7 @@ function sum<K extends keyof (typeof days)[number]>(list: typeof days, k: K) {
               <Btn variant="secondary" onClick={() => setConfirm(null)}>Annuler</Btn>
               <Btn onClick={() => {
                 record(confirm, user.id)
+                if (LIVE && confirm === 'Renvoyer le code de connexion' && user.email) void server.resendCode(user.email)
                 if (confirm === 'Débloquer le compte') { user.status = 'actif'; setUser({ ...user }) }
                 setConfirm(null)
               }}>Confirmer</Btn>
@@ -630,7 +673,7 @@ function sum<K extends keyof (typeof days)[number]>(list: typeof days, k: K) {
             </thead>
             <tbody className="divide-y divide-line">
               {requests.map((r) => {
-                const u = demo.users.find((x) => x.id === r.userId)!
+                const u = demo.users.find((x) => x.id === r.userId) ?? ({ name: 'Compte supprimé', email: r.userId } as DemoUser)
                 const late = r.status !== 'terminée' && r.deadline <= addDays(todayISO(), 7)
                 return (
                   <tr key={r.id}>
