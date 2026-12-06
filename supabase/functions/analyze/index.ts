@@ -53,6 +53,7 @@ Règles :
   })
   const ok = res.ok
   const out = ok ? await res.json() : null
+  const detail = ok ? null : (await res.text()).slice(0, 300)
 
   // journal du coût (sans le texte de l'utilisateur)
   try {
@@ -64,7 +65,7 @@ Règles :
     /* le journal ne doit pas bloquer la réponse */
   }
 
-  if (!ok) return json({ error: 'provider_error', status: res.status }, 502)
+  if (!ok) return json({ error: 'provider_error', status: res.status, detail }, 502)
   try {
     const parsed = JSON.parse(out.choices[0].message.content)
     return json({ operations: Array.isArray(parsed.operations) ? parsed.operations : [] })
