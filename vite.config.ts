@@ -4,6 +4,7 @@ import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
 export default defineConfig({
+  build: { rollupOptions: { input: { main: 'index.html', admin: 'admin.html' } } },
   plugins: [
     react(),
     tailwindcss(),
@@ -32,6 +33,8 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         navigateFallback: '/index.html',
+        navigateFallbackDenylist: [/^\/admin/],
+        globIgnores: ['admin.html', '**/admin-*.js'],
       },
     }),
   ],
