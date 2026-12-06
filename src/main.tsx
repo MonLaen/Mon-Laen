@@ -67,10 +67,11 @@ void (async () => {
     return
   }
   installSyncHooks()
-  void syncNow()
   root.render(
     <StrictMode>
       <App />
     </StrictMode>,
   )
+  // synchronisation après le premier affichage, pour ne pas ralentir l'ouverture
+  setTimeout(() => void syncNow(), 1500)
 })()

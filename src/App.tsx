@@ -1,17 +1,23 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { HashRouter, Route, Routes } from 'react-router-dom'
 import { AppProvider, useApp } from './lib/store'
 import { Layout } from './components/Layout'
 import { FlowOverlay } from './components/Flow'
-import Onboarding from './screens/Onboarding'
 import Home from './screens/Home'
-import History from './screens/History'
-import Cash from './screens/Cash'
-import Reports from './screens/Reports'
-import Advisor, { Pro } from './screens/Advisor'
 import Notifications, { useNotifications } from './screens/Notifications'
-import Reminders from './screens/Reminders'
-import Settings, { Lock, MyData, SpacesSettings } from './screens/Settings'
+
+// Écrans chargés à la demande : l'accueil s'affiche plus vite au lancement
+const Onboarding = lazy(() => import('./screens/Onboarding'))
+const History = lazy(() => import('./screens/History'))
+const Cash = lazy(() => import('./screens/Cash'))
+const Reports = lazy(() => import('./screens/Reports'))
+const Advisor = lazy(() => import('./screens/Advisor'))
+const Pro = lazy(() => import('./screens/Advisor').then((m) => ({ default: m.Pro })))
+const Reminders = lazy(() => import('./screens/Reminders'))
+const Settings = lazy(() => import('./screens/Settings'))
+const Lock = lazy(() => import('./screens/Settings').then((m) => ({ default: m.Lock })))
+const MyData = lazy(() => import('./screens/Settings').then((m) => ({ default: m.MyData })))
+const SpacesSettings = lazy(() => import('./screens/Settings').then((m) => ({ default: m.SpacesSettings })))
 import { markNotified, wasNotified } from './lib/ops'
 import { Logo } from './components/ui'
 
@@ -44,16 +50,16 @@ function Shell() {
       openComposer()
     }
   }, [ready, profile]) // eslint-disable-line react-hooks/exhaustive-deps
-  if (!ready)
-    return (
-      <div className="grid h-full place-items-center">
-        <Logo size="lg" />
-      </div>
-    )
-  if (!profile) return <Onboarding />
-  if (settings.pinHash && !unlocked) return <Lock onUnlock={() => setUnlocked(true)} />
+  const splash = (
+    <div className="grid h-full place-items-center">
+      <Logo size="lg" />
+    </div>
+  )
+  if (!ready) return splash
+  if (!profile) return <Suspense fallback={splash}><Onboarding /></Suspense>
+  if (settings.pinHash && !unlocked) return <Suspense fallback={splash}><Lock onUnlock={() => setUnlocked(true)} /></Suspense>
   return (
-    <>
+    <Suspense fallback={splash}>
       <Routes>
         <Route element={<Layout />}>
           <Route index element={<Home />} />
@@ -75,7 +81,7 @@ function Shell() {
       <FlowOverlay />
       <NotificationPump />
       {toast && <div className="animate-up fixed bottom-36 left-1/2 z-[60] -translate-x-1/2 rounded-full bg-ink px-4 py-2 text-sm font-bold text-white shadow-lg">{toast}</div>}
-    </>
+    </Suspense>
   )
 }
 

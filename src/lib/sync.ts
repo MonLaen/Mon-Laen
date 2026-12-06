@@ -75,12 +75,13 @@ export function installSyncHooks() {
     })
   }
   // Première connexion sur cet appareil (code ou lien e-mail) : envoyer ce qui existe déjà
-  getSupabase().then((sb) =>
+  // (chargé un peu après l'ouverture pour ne pas la ralentir)
+  setTimeout(() => getSupabase().then((sb) =>
     sb?.auth.onAuthStateChange((ev, session) => {
       // SIGNED_IN : connexion par code ; INITIAL_SESSION : retour par le lien de l'e-mail
       if ((ev === 'SIGNED_IN' || (ev === 'INITIAL_SESSION' && session)) && !localStorage.getItem(PULL_KEY)) void markAllDirty().then(() => syncNow())
     }),
-  )
+  ), 1200)
   window.addEventListener('online', () => schedule(200))
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && schedule(200))
   window.setInterval(() => navigator.onLine && document.visibilityState === 'visible' && void syncNow(), 60_000)
