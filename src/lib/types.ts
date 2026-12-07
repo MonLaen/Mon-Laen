@@ -19,6 +19,8 @@ export interface Space {
   currency: string
   archived: boolean
   paymentMethods: PaymentMethod[]
+  /** Budget mensuel : montant que l'utilisateur s'autorise à dépenser chaque mois (absent ou 0 = pas de budget) */
+  budget?: number
   order: number
   createdAt: string
   updatedAt: string

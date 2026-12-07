@@ -5,8 +5,9 @@
 import { byCategory, totals, valid } from './ops'
 import { money, todayISO, addDays, monthName } from './format'
 import type { Operation, Space } from './types'
+import { budgetAdvice, budgetHeadline, budgetState } from './budget'
 
-const TIPS: Record<string, string[]> = {
+export const TIPS: Record<string, string[]> = {
   Carburant: ['Facturer la livraison, par exemple 1 000 F par commande.', 'Regrouper les livraisons d’un même quartier.', 'Comparer le prix du carburant entre deux stations sur votre trajet.'],
   Transport: ['Regrouper vos courses pour faire moins de trajets.', 'Négocier un tarif fixe avec un livreur ou un taxi habituel.', 'Faire payer le transport au client pour les petites commandes.'],
   'Achat marchandises': ['Acheter en plus grande quantité les articles qui se vendent le plus.', 'Comparer au moins deux fournisseurs chaque mois.', 'Éviter de stocker les articles qui restent plus d’un mois.'],
@@ -36,6 +37,21 @@ export function advise(question: string, ops: Operation[], spaces: Space[], spac
   const q = question.toLowerCase()
   const lines: string[] = []
 
+  const budgets = (sp ? [sp] : spaces).map((s) => ({ s, b: budgetState(ops, s, today) })).filter((x) => x.b)
+
+  if (/budget|tenir|fin du mois|rouge|combien.*(reste|dépenser|depenser)|par jour/.test(q)) {
+    if (!budgets.length) {
+      return `Vous n’avez pas encore de budget mensuel pour ${label}. Sur l’accueil, choisissez l’espace puis touchez « Fixer un budget mensuel » : je vous dirai chaque jour combien vous pouvez dépenser et si le budget tiendra jusqu’à la fin du mois.`
+    }
+    for (const { s, b } of budgets) {
+      if (budgets.length > 1) lines.push(`— ${s.name} —`)
+      lines.push(`Budget de ${month} : ${money(b!.budget)}. Déjà dépensé : ${money(b!.spent)} (${b!.pct} %), le mois est passé à ${b!.monthPct} %.`)
+      lines.push(budgetHeadline(b!, today), ...budgetAdvice(b!, TIPS), '')
+    }
+    lines.push('Le budget compte toutes les dépenses et les retraits notés depuis le 1er du mois.')
+    return lines.join('\n')
+  }
+
   if (count === 0) {
     return `Je n’ai pas encore d’opérations pour ${label} en ${month}. Notez vos entrées et sorties pendant quelques jours, et je pourrai répondre avec vos vrais chiffres.`
   }
@@ -64,6 +80,7 @@ export function advise(question: string, ops: Operation[], spaces: Space[], spac
     }
     const tips = [...(TIPS[top?.[0] ?? ''] ?? []), ...(TIPS[cats[1]?.[0] ?? ''] ?? []), ...GENERIC_SAVE].slice(0, 3)
     lines.push('', 'Trois pistes :', ...tips.map((x, i) => `${i + 1}. ${x}`))
+    for (const { s, b } of budgets) if (b!.status !== 'ok') lines.push('', `Budget ${s.name} : ${budgetHeadline(b!, today)}`)
   }
   lines.push('', `D’après vos ${count} opérations de ${month}.`)
   return lines.join('\n')
