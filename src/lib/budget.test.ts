@@ -38,6 +38,14 @@ describe('budget mensuel', () => {
     expect(advice).toContain('Acheter en gros.')
   })
 
+  it('un petit dépassement prévu reste une simple vigilance', () => {
+    // 35 000 F en 7 jours : 155 000 F prévus pour 150 000 -> vide le 30, pas d'alerte rouge
+    const b = budgetState([op('2026-12-02', 35000)], { ...space, budget: 150000 }, '2026-12-07')!
+    expect(b.runOutDay).toBe(30)
+    expect(b.status).toBe('watch')
+    expect(budgetHeadline(b, '2026-12-07')).toContain('sera juste')
+  })
+
   it('budget dépassé', () => {
     const b = budgetState([op('2026-12-05', 90000), op('2026-12-06', 15000, 'transfer')], space, '2026-12-20')!
     expect(b.spent).toBe(105000)

@@ -72,7 +72,9 @@ export function budgetState(ops: Operation[], space: Space, today = todayISO()):
 
   let status: BudgetStatus = 'ok'
   if (left < 0) status = 'over'
-  else if (runOutDay !== null && runOutDay < daysInMonth) status = 'danger'
+  // Rouge seulement si le budget sera vide au moins 3 jours avant la fin du mois ; sinon, simple vigilance
+  else if (runOutDay !== null && runOutDay <= daysInMonth - 3) status = 'danger'
+  else if (runOutDay !== null && runOutDay < daysInMonth) status = 'watch'
   else if (pct >= 80 || (paceReliable && pct > monthPct + 10)) status = 'watch'
 
   return {
@@ -104,6 +106,7 @@ export function budgetHeadline(b: BudgetState, today = todayISO()): string {
     case 'danger':
       return `À ce rythme, votre budget sera vide vers le ${b.runOutDay} ${month}, ${jours(b.daysInMonth - b.runOutDay!)} avant la fin du mois.`
     case 'watch':
+      if (b.runOutDay !== null) return `Attention : à ce rythme, le budget sera juste pour finir le mois. Ralentissez un peu.`
       return `Attention : ${b.pct} % du budget est déjà utilisé, alors que le mois n’est passé qu’à ${b.monthPct} %.`
     default:
       return `Bon rythme : il vous reste ${money(b.left)} pour ${jours(b.daysLeft)}.`
@@ -120,7 +123,7 @@ export function budgetAdvice(b: BudgetState, tips: Record<string, string[]> = {}
     lines.push('Reportez au mois prochain les achats qui peuvent attendre.')
   } else if (b.status === 'danger') {
     lines.push(`Pour tenir jusqu’à la fin du mois, ne dépassez pas ${money(b.dailyAllowance)} par jour.`)
-    lines.push(`Aujourd’hui vous dépensez en moyenne ${money(avg)} par jour : le mois coûterait environ ${money(b.projected)}, soit ${money(b.projected - b.budget)} de trop.`)
+    lines.push(`Aujourd’hui vous dépensez en moyenne ${money(avg)} par jour : le mois coûterait environ ${money(Math.round(b.projected / 500) * 500)}, soit ${money(Math.round((b.projected - b.budget) / 500) * 500)} de trop.`)
   } else if (b.status === 'watch') {
     lines.push(`Il reste ${money(b.left)} pour ${jours(b.daysLeft)}.`)
     lines.push(`Ralentissez un peu : pas plus de ${money(b.dailyAllowance)} par jour${avg > b.dailyAllowance ? ` (vous êtes à ${money(avg)} en moyenne)` : ''}.`)
