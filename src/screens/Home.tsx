@@ -8,6 +8,7 @@ import { Card, cx, Money, OpRow, SpaceChips, SpaceDot } from '../components/ui'
 import { IBell, IEye, IEyeOff, IGear, IVolume } from '../components/icons'
 import { useNotifications } from './Notifications'
 import { OpSheet } from './History'
+import { BudgetCard, BudgetOverview } from '../components/Budget'
 
 const FIRST_EXAMPLES = ['J’ai vendu 2 pagnes à 10 000', 'Transport traiteur 2 000', 'J’ai pris 5 000 dans la caisse pour moi']
 
@@ -131,6 +132,8 @@ export default function Home() {
               </div>
             )}
           </div>
+
+          {sp ? <BudgetCard key={sp.id} space={sp} /> : <BudgetOverview />}
 
           {filter === 'all' && spaces.length > 1 && (
             <Card className="mt-4 p-4">

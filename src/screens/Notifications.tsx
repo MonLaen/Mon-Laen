@@ -8,10 +8,11 @@ import { money, monthName, todayISO, num, addDays } from '../lib/format'
 import { BackHeader, Button, Card } from '../components/ui'
 import { IBell, IWifiOff } from '../components/icons'
 import type { Reminder } from '../lib/types'
+import { budgetAdvice, budgetState } from '../lib/budget'
 
 export interface Notif {
   id: string
-  type: 'evening' | 'negative' | 'unusual' | 'reminder' | 'pending'
+  type: 'evening' | 'negative' | 'unusual' | 'reminder' | 'pending' | 'budget'
   title: string
   body: string
   action?: { label: string; to?: string; composer?: boolean }
@@ -56,6 +57,25 @@ export function useNotifications(): Notif[] {
         const t = totals(ops, s.id, from, to)
         if (t.result < 0) out.push({ id: 'neg-' + s.id, type: 'negative', title: `${s.name} est dans le rouge ce mois`, body: `${money(t.result, { sign: true })} en ${monthName(Number(today.slice(5, 7)) - 1)}.`, action: { label: 'Demander un conseil', to: '/conseils' } })
       }
+      // Budget mensuel : prévenir quand on va trop vite, quand le budget ne tiendra pas, ou quand il est dépassé
+      for (const s of spaces) {
+        const b = budgetState(ops, s, today)
+        if (!b || b.status === 'ok') continue
+        const titles = {
+          watch: `Budget ${s.name} : attention au rythme`,
+          danger: `Budget ${s.name} : il ne tiendra pas jusqu’à la fin du mois`,
+          over: `Budget ${s.name} dépassé`,
+        }
+        const first = b.status === 'danger' ? `Budget vide vers le ${b.runOutDay}, il restera ${b.daysInMonth - b.runOutDay!} jours.` : b.status === 'over' ? `Dépassé de ${money(-b.left)}, encore ${b.daysLeft} jours.` : `${b.pct} % déjà dépensé, il reste ${money(b.left)}.`
+        out.push({
+          // un identifiant par étape et par mois : une seule notification système par étape
+          id: `budget-${s.id}-${today.slice(0, 7)}-${b.status}`,
+          type: 'budget',
+          title: titles[b.status],
+          body: `${first} ${budgetAdvice(b).find((a) => /ne dépassez pas|pas plus de|indispensable/.test(a)) ?? ''}`.trim(),
+          action: { label: 'Demander un conseil', to: '/conseils' },
+        })
+      }
       const recent = valid(ops).filter((o) => o.kind === 'out' && o.date >= addDays(today, -2))
       for (const o of recent) {
         const avg = categoryAverage(ops, o.spaceId, o.category, o.id)
@@ -76,7 +96,7 @@ export function useNotifications(): Notif[] {
   }, [ops, spaces, settings, pendingCount, reminders])
 }
 
-const ICON: Record<Notif['type'], string> = { evening: '🌙', negative: '⚠️', unusual: '📈', reminder: '📅', pending: '⏳' }
+const ICON: Record<Notif['type'], string> = { evening: '🌙', negative: '⚠️', unusual: '📈', reminder: '📅', pending: '⏳', budget: '🎯' }
 
 export default function Notifications() {
   const notifs = useNotifications()

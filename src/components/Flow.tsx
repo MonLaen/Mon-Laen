@@ -9,7 +9,9 @@ import { saveDraft, averageAmount, totals, periodRange, deleteOperationHard, lea
 import { ALL_PAYMENTS, PAYMENT_LABELS, friendlyDate, money, num, toWords, todayISO } from '../lib/format'
 import { categoriesFor } from '../lib/categories'
 import { useVoice, speak } from '../lib/voice'
-import type { Draft, OpKind, PaymentType } from '../lib/types'
+import type { Draft, OpKind, PaymentType, Space } from '../lib/types'
+import { budgetAdvice, budgetHeadline, budgetState } from '../lib/budget'
+import { BudgetBar, STATUS_STYLE } from './Budget'
 import { BackHeader, Button, Card, cx, Field, inputCls, Sheet, SpaceDot } from './ui'
 import { ICheck, IForm, IMic, ISend, IVolume, IWifiOff } from './icons'
 
@@ -509,6 +511,26 @@ function Confirm() {
   )
 }
 
+/** Après une dépense : ce qu'il reste du budget et le conseil du moment */
+function BudgetAfterSave({ space }: { space: Space }) {
+  const { ops } = useApp()
+  const b = budgetState(ops, space)
+  if (!b) return null
+  const st = STATUS_STYLE[b.status]
+  const tip = budgetAdvice(b).find((a) => /ne dépassez pas|pas plus de|jusqu’à .* par jour|indispensable/.test(a))
+  return (
+    <div className={cx('mt-3 w-full rounded-2xl p-3 text-left text-sm', st.soft)}>
+      <p className="flex justify-between font-bold">
+        <span>Budget du mois</span>
+        <span className={st.text}>{b.left < 0 ? `Dépassé de ${money(-b.left)}` : `Reste ${money(b.left)}`}</span>
+      </p>
+      <BudgetBar b={b} className="mt-2 h-2 bg-white" />
+      {b.status !== 'ok' && <p className={cx('mt-2 font-bold', st.text)}>{budgetHeadline(b)}</p>}
+      {tip && <p className="mt-1">{tip}</p>}
+    </div>
+  )
+}
+
 function Success() {
   const { flow, setFlow, spaceById, ops, openComposer } = useApp()
   const nav = useNavigate()
@@ -553,6 +575,7 @@ function Success() {
             Résultat {sp.type === 'perso' ? 'perso' : `de ${sp.name}`} ce mois : <b className={t.result >= 0 ? 'text-in' : 'text-out'}>{money(t.result, { sign: true })}</b>
           </p>
         )}
+        {sp && f.saved.some((o) => o.kind !== 'in') && <BudgetAfterSave space={sp} />}
       </div>
       <div className="safe-bottom space-y-3 p-4">
         {left > 0 ? (

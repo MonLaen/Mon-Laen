@@ -11,7 +11,7 @@ import { BackHeader, Button, Card, Chips, cx, Money } from '../components/ui'
 import { IBulb, ICheck, IMic, ISend } from '../components/icons'
 
 export const FREE_ANSWERS = 5
-const SUGGESTED = ['Pourquoi cet espace perd de l’argent ce mois-ci ?', 'Puis-je agrandir mon activité ?', 'Combien épargner par mois ?']
+const SUGGESTED = ['Mon budget va-t-il tenir jusqu’à la fin du mois ?', 'Pourquoi cet espace perd de l’argent ce mois-ci ?', 'Puis-je agrandir mon activité ?', 'Combien épargner par mois ?']
 
 export default function Advisor() {
   const { ops, spaces, profile } = useApp()
